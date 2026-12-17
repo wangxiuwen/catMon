@@ -5,18 +5,55 @@
 <meta name="viewport" content="width=device-width,initial-scale=1">
 <title>CatMon · 系统监视器</title>
 <link rel="stylesheet" href="style.css">
+<link rel="stylesheet" href="sensors.css">
 </head>
 <body>
 <header>
-  <div class="brand">🐈 CatMon</div>
+  <div class="brand"><svg viewBox="0 0 28 28" width="26" height="26" fill="none" aria-hidden="true"><rect x="1" y="1" width="26" height="26" rx="8" fill="#193442"/><path d="M4 15h5l3-8 4.3 14 2.5-8 1.5 2H24" stroke="#6be1fc" stroke-width="2" stroke-linejoin="round" stroke-linecap="round"/></svg> CatMon</div>
   <nav class="tabs">
-    <button id="navMon" class="on">监控</button>
+    <button id="navSensors" class="on">传感器</button>
+    <button id="navMon">资源与进程</button>
     <button id="navClean">清理</button>
   </nav>
-  <div class="sub" id="metricHint">猫的速度跟随 CPU 占用</div>
+  <div id="liveState">正在读取硬件</div>
 </header>
 
-<div id="viewMon">
+<div id="viewSensors">
+  <section id="meterCards" aria-label="硬件实时概览"></section>
+  <div class="sensorGrid">
+    <section class="sensorTable pane">
+      <div class="filters" id="filters">
+        <button data-kind="heat">温度</button>
+        <button data-kind="cpu">处理器</button>
+        <button data-kind="gpu">显卡</button>
+        <button data-kind="ram">内存</button>
+        <button data-kind="disk">硬盘</button>
+        <button data-kind="other">其他</button>
+        <button data-kind="all" class="active">全部</button>
+      </div>
+      <div class="rowLabels"><span>传感器</span><span>当前</span><span>最低</span><span>最高</span></div>
+      <div id="sensorRows"></div>
+      <div class="sensorFoot"><span id="sensorCount"></span><button id="resetRange">重置统计</button></div>
+    </section>
+    <aside>
+      <section class="pane focusPane">
+        <div class="chartHead"><div id="focusDevice">硬件传感器</div><span>最近 2 分钟</span></div>
+        <div id="focusName">等待读数</div>
+        <div id="focusValue">—</div>
+        <div id="sensorGraph"></div>
+        <div class="timeScale"><span>120 秒前</span><span>60 秒前</span><span>现在</span></div>
+        <div class="extremes" id="extremes"></div>
+      </section>
+      <section class="pane resourcePane">
+        <div class="chartHead"><strong>系统负载</strong><button id="showProcesses">进程排行 ›</button></div>
+        <div id="liveLoad"></div>
+      </section>
+    </aside>
+  </div>
+  <div class="sourceLine"><span id="sensorNote"></span><span id="sensorSource">等待读数</span></div>
+</div>
+<div id="viewMon" style="display:none">
+<div class="sub" id="metricHint"></div>
 <section class="cards">
   <div class="card">
     <div class="k">CPU</div>
@@ -31,7 +68,7 @@
     <div class="bar"><i id="memBar"></i></div>
   </div>
   <div class="card">
-    <div class="k">网络</div>
+    <div class="k" id="netLabel">网络上下行合计</div>
     <div class="v" id="netV">--</div>
     <div class="detail"><span class="rx">↓ <b id="rxV"></b></span>&nbsp; <span class="tx">↑ <b id="txV"></b></span></div>
   </div>
@@ -134,6 +171,7 @@
     </div>
   </section>
 </div>
+<script src="sensors.js"></script>
 <script src="app.js"></script>
 </body>
 </html>

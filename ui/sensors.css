@@ -1,0 +1,114 @@
+:root { --bg:#101218;--panel:#1a1d25;--line:#2c303b;--txt:#f3f6ff;--dim:#a3acbd;--cyan:#65dcf8; }
+body { padding: 18px 22px 13px; font-family: "Segoe UI Variable", "Microsoft YaHei UI", sans-serif; }
+header { align-items: center; gap:25px; margin-bottom:18px; }
+.brand { display:flex; align-items:center; gap:8px; font-size:18px; font-weight:650; letter-spacing:-.5px; }
+header .tabs,.filters { background:#20232d; display:flex; gap:1px; border-radius:9px; padding:3px; }
+header .tabs button,.filters button { padding:5px 14px; border:none; border-radius:7px; background:none; color:#a9b1c2; font:500 12px/18px "Microsoft YaHei UI",sans-serif; }
+header .tabs button.on,.filters button.active { background:#393f4e; color:#fff; box-shadow:0 1px 3px #0003; border:none; }
+button { cursor:pointer; color:inherit; }
+button:hover { color:white!important; }
+#liveState { margin-left:auto; display:flex; gap:8px; align-items:center; color:var(--dim); font-size:12px; }
+#liveState::before { content:''; display:block; width:7px; height:7px; border-radius:50%; background:#f7bd63; }
+#liveState.ok::before { background:#4de0ac; box-shadow:0 0 0 4px #4de0ac14; }
+#viewSensors { font-variant-numeric: tabular-nums; }
+#meterCards { display:grid;grid-template-columns:repeat(var(--columns,4),minmax(0,1fr));gap:12px; min-height:132px; margin-bottom:14px; }
+.sCard,.pane { background:var(--panel);border:1px solid var(--line);border-radius:15px; }
+.sCard { position:relative;display:block;overflow:hidden;text-align:left;padding:13px 16px;font:inherit; min-height:132px;background:linear-gradient(130deg,color-mix(in srgb,var(--accent) 6%,var(--panel)),var(--panel) 78%); }
+.sCard.active {border-color:color-mix(in srgb,var(--accent) 67%,var(--line));}
+.sCard:hover { background-color:#262935;border-color:var(--accent); }
+.sCard .cardTitle { display:flex;align-items:center;gap:8px;color:#e6ebf8;font-size:13px;font-weight:600;white-space:nowrap; }
+.cardTitle svg { color:var(--accent);width:18px;height:18px;flex-shrink:0; }
+.sCard .cardTitle span,.cardHint,#focusDevice,#focusName,.sensorRow>span:first-child,.devName { text-overflow:ellipsis;overflow:hidden;white-space:nowrap; }
+.sCard .cardVal { font-size:30px; font-weight:600; line-height:40px; letter-spacing:-1.1px; }
+.sCard .cardVal small,#focusValue small { color:var(--accent);font-size:.58em; margin-left:4px; font-weight:500; letter-spacing:0;}
+.cardHint { display:block; color:#a0abc0; font-size:11.5px; }
+.sCard .sparkline { position:absolute; left:0; bottom:0; width:100%; height:32px; }
+.sensorGrid {display:grid;grid-template-columns:minmax(0,1.32fr) minmax(0,1fr);gap:14px;}
+.sensorTable {display:flex;flex-direction:column;overflow:hidden; height:clamp(497px,calc(100vh - 268px),860px);}
+.filters { align-self:flex-start;margin:16px 16px 11px;background:#101319; }
+.filters button { padding:4px clamp(6px,1.15vw,15px); }
+.rowLabels,.sensorRow { display:grid;grid-template-columns:minmax(0,1fr) repeat(3,clamp(68px,8.1vw,112px)); align-items:center; text-align:right; gap:5px; }
+.rowLabels {padding:3px 24px 9px 18px; color:#8f9baf; font-size:11.5px; }
+.rowLabels span:first-child,.sensorRow span:first-child { text-align:left; }
+#sensorRows { overflow-y:scroll;flex:1; }
+.devName {color:var(--accent);padding:7px 17px 7px; background:color-mix(in srgb,var(--accent) 5%,var(--panel));font-size:12px;font-weight:600; letter-spacing:.15px; }
+.sensorRow { width:100%;background:transparent;border:none; font:12px/19px "Segoe UI Variable","Microsoft YaHei UI",sans-serif; border-bottom:1px solid #ffffff09; padding:7px 16px 7px 18px;color:var(--dim); }
+.sensorRow span:first-child { color:#dfe5f0; }
+.sensorRow span:nth-child(2) { color:#fff; font-weight:600; }
+.sensorRow:hover { background:#ffffff09; }
+.sensorRow.active {background:color-mix(in srgb,var(--accent) 9%,transparent);box-shadow:inset 3px 0 var(--accent);}
+.sensorRow.active span:nth-child(2) {color:var(--accent);}
+.sensorFoot,.chartHead,.sourceLine,.loadLabel {display:flex;align-items:center;justify-content:space-between;gap:10px;}
+.sensorFoot {border-top:1px solid var(--line); padding:12px 17px;color:var(--dim);font-size:11px;}
+#resetRange,#showProcesses { background:none; border:0; padding:0;color:#88cfff;font:inherit; }
+.sourceLine { color:#929eb2; font-size:11px; padding:13px 2px 0;}
+.sourceLine span:last-child{white-space:nowrap;}
+aside { display:grid; grid-template-rows:1.3fr 1fr;gap:14px; min-width:0; }
+.focusPane,.resourcePane {padding:16px 19px; min-width:0;display:flex;flex-direction:column; }
+.chartHead { color:var(--dim);font-size:11.5px; }
+.chartHead>span {white-space:nowrap;}
+.chartHead strong {color:var(--txt);font-size:14px;}
+#focusName { font-size:14px;font-weight:550; margin:10px 0 0; }
+#focusValue { font-size:29px;line-height:36px;font-weight:600;letter-spacing:-.8px; }
+#sensorGraph {position:relative;flex:1;min-height:85px;margin:8px 0 12px; }
+#sensorGraph svg {position:absolute;inset:0;width:100%;height:100%; }
+#sensorGraph .ruler {position:absolute;left:0;font-size:10.5px;color:var(--dim);}
+.timeScale {display:flex;justify-content:space-between; font-size:10px;color:#9ca9bc;margin:-7px 0 7px;}
+.fans {display:flex;gap:10px;flex-wrap:wrap;align-items:center;justify-content:space-between;}
+.fans button {display:flex;align-items:center;gap:6px;padding:0;border:0;background:none;color:#bac4d3;font-size:11px;}
+.fans strong {font-weight:600;color:#ffb99a;font-variant-numeric:tabular-nums;}
+.extremes {display:grid;grid-template-columns:repeat(3,1fr);gap:6px;border-top:1px solid var(--line);padding-top:10px;}
+.extremes small {display:block;color:var(--dim);font-size:11px;}
+.extremes b {display:block;font-size:14px;font-weight:550;margin-top:1px;}
+#liveLoad { display:flex;flex-direction:column; justify-content:space-evenly;gap:9px;flex:1;padding-top:9px; }
+.loadLabel {font-size:12px; color:#c2cad9;}
+.loadLabel b {font-size:12.5px;color:#f0f4ff;font-weight:550;}
+.loadBar {height:5px;border-radius:5px; background:#303644;overflow:hidden;margin-top:6px;}
+.loadBar i {display:block;height:100%;border-radius:5px;}
+.loadText {display:flex;justify-content:space-between;color:var(--dim);font-size:11.5px;flex-wrap:wrap;gap:5px;}
+#loadNetwork {min-width:0;flex:1 1 0;text-align:center;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;}
+.emptySensor {padding:15px 18px; color:var(--dim); line-height:1.7;}
+@media(max-width:840px){
+ body {padding:12px;} header {gap:12px;} .sCard {padding:10px;} .cardTitle {gap:4px;}
+ .sCard .cardVal {font-size:26px;} .sensorGrid {grid-template-columns:minmax(0,1.38fr) minmax(0,1fr);gap:9px;}
+ .filters {margin-left:9px;} .filters button {padding:4px 6px;}
+ .sourceLine span:last-child {display:none;} .sensorRow,.rowLabels {padding-left:10px;font-size:11px;}
+ .focusPane,.resourcePane {padding:12px;} .extremes b {font-size:12px;}
+}
+
+@media(max-height:800px){
+  body {padding:12px 16px 8px;}
+  header {margin-bottom:12px;}
+  #meterCards {min-height:108px;margin-bottom:10px;}
+  .sCard {padding:9px 14px 24px;min-height:108px;}
+  .sCard .cardVal {font-size:26px;line-height:32px;}
+  .sCard .sparkline {height:22px;}
+  .sensorTable {height:clamp(405px,calc(100vh - 218px),580px);}
+  .filters {margin:10px 9px 7px;}
+  .sensorFoot {padding:9px 14px;}
+  .sourceLine {padding-top:7px;}
+  aside {grid-template-rows:1.2fr 1fr;gap:10px;}
+  .focusPane,.resourcePane {padding:10px 15px;}
+  #sensorGraph {min-height:44px;margin:4px 0 9px;}
+  #focusName {margin-top:4px;}
+  #focusValue {font-size:24px;line-height:29px;}
+  .extremes {padding-top:5px;}
+  #liveLoad {gap:5px;padding-top:5px;}
+  .loadBar {height:4px;margin-top:3px;}
+}
+@media(max-height:640px){
+  body {padding:8px 12px 4px;}
+  header,#meterCards {margin-bottom:8px;}
+  #meterCards,.sCard {min-height:86px;}
+  .sCard {padding:5px 12px 13px;}
+  .sCard .cardVal {font-size:22px;line-height:26px;}
+  .sCard .sparkline {height:14px;}
+  .sensorTable {height:calc(100vh - 178px);}
+  aside {grid-template-rows:1.17fr 1fr;gap:8px;}
+  #sensorGraph {min-height:30px;}
+  .focusPane,.resourcePane {padding:7px 12px;}
+  .loadLabel,.loadLabel b {font-size:11px;}
+  .timeScale {margin-bottom:3px;}
+  .sourceLine {padding-top:4px;}
+  #liveLoad {gap:3px;padding-top:2px;}
+}

@@ -6,9 +6,9 @@ const $ = id => document.getElementById(id);
 
 function fmtRate(b) {
   b = b || 0;
-  if (b >= 1073741824) return (b / 1073741824).toFixed(2) + ' GB/s';
-  if (b >= 1048576) return (b / 1048576).toFixed(1) + ' MB/s';
-  if (b >= 1024) return (b / 1024).toFixed(1) + ' KB/s';
+  if (b >= 1073741824) return (b / 1073741824).toFixed(2) + ' GiB/s';
+  if (b >= 1048576) return (b / 1048576).toFixed(1) + ' MiB/s';
+  if (b >= 1024) return (b / 1024).toFixed(1) + ' KiB/s';
   return Math.round(b) + ' B/s';
 }
 function fmtSize(b) {
@@ -100,6 +100,8 @@ function apply(s) {
   push(S.mem, s.mem_total ? s.mem_used / s.mem_total * 100 : 0);
   push(S.rx, s.rx || 0);
   push(S.tx, s.tx || 0);
+  window.SensorPanel.sample(s);
+  if ($('viewMon').style.display === 'none') return;
 
   const cpuV = Number.isFinite(s.cpu) ? s.cpu : 0;
   $('cpuV').textContent = cpuV.toFixed(0) + '%';
@@ -111,6 +113,9 @@ function apply(s) {
   $('memV').textContent = fmtSize(s.mem_used) + ' / ' + fmtSize(s.mem_total);
   $('memDetail').textContent = (s.swap_total ? `Swap ${fmtSize(s.swap_used)} / ${fmtSize(s.swap_total)}` : '');
   $('memBar').style.width = (s.mem_total ? s.mem_used / s.mem_total * 100 : 0) + '%';
+  $('netLabel').textContent = s.net_source ? '收发合计 · ' + s.net_source : '网络上下行合计';
+  $('netLabel').title = s.net_source || '';
+  $('netV').textContent = fmtRate((s.rx || 0) + (s.tx || 0));
   $('rxV').textContent = fmtRate(s.rx);
   $('txV').textContent = fmtRate(s.tx);
 
@@ -141,11 +146,11 @@ function apply(s) {
     $('diskBar').style.width = p + '%';
   }
 
-  $('temps').textContent = (s.temps && s.temps.length)
-    ? s.temps.map(t => `${t.label} ${t.celsius.toFixed(0)}°C`).join(' · ')
-    : '系统未提供';
+  $('temps').textContent = window.SensorPanel.temperatures();
 
-  $('foot').textContent = `已运行 ${fmtDur(s.uptime || 0)} · 本次开机累计 ↓${fmtSize(s.rx_total || 0)} ↑${fmtSize(s.tx_total || 0)}` +
+  const scope = s.net_source ? '当前网卡累计' : '网卡累计';
+  const networkSize = b => fmtSize(b || 0).replace(/([KMGT])B$/, '$1iB');
+  $('foot').textContent = `已运行 ${fmtDur(s.uptime || 0)} · ${scope} ↓${networkSize(s.rx_total)} ↑${networkSize(s.tx_total)}` +
     (T ? '' : ' · 浏览器演示模式（模拟数据）');
 }
 
@@ -305,10 +310,18 @@ function renderBig() {
 }
 
 function switchView(v) {
+  $('viewSensors').style.display = v === 'sensors' ? '' : 'none';
+  $('navSensors').classList.toggle('on', v === 'sensors');
   $('viewMon').style.display = v === 'mon' ? '' : 'none';
   $('viewClean').style.display = v === 'clean' ? '' : 'none';
   $('navMon').classList.toggle('on', v === 'mon');
   $('navClean').classList.toggle('on', v === 'clean');
+  if (v === 'sensors') window.SensorPanel.render();
+  if (v === 'mon' && S.snap) {
+    S.cpu.pop(); S.mem.pop(); S.rx.pop(); S.tx.pop();
+    apply(S.snap);
+    renderProcs(true);
+  }
 }
 
 function renderInfo(info) {
@@ -333,6 +346,10 @@ async function refreshHint() {
 
 async function init() {
   if (T) {
+    let pending=[];
+    await T.event.listen('sensor-frame', e => {
+      if(pending) pending.push(e.payload); else window.SensorPanel.frame(e.payload);
+    });
     // 先挂监听再取快照，任何一步失败都不影响事件流
     await T.event.listen('metrics', e => apply(e.payload));
     await T.event.listen('config', () => refreshHint().catch(console.error));
@@ -343,6 +360,17 @@ async function init() {
       if (p.done) { $('btnClean').textContent = '清理所选'; return; }
       if (typeof p.i === 'number') $('btnClean').textContent = `清理中 ${p.i + 1}/${p.total}`;
     });
+    try {
+      const archive=await T.core.invoke('get_sensor_feed');
+      window.SensorPanel.restore(archive);
+      for(const p of pending) if(!archive || p.ts>archive.frame.ts)window.SensorPanel.frame(p);
+    } catch(e) { console.error(e); }
+    finally { pending=null; }
+    try {
+      const history=await T.core.invoke('get_graphs');
+      S.cpu=history.map(p=>p.cpu); S.mem=history.map(p=>p.mem);
+      S.rx=history.map(p=>p.rx); S.tx=history.map(p=>p.tx);
+    } catch(e) { console.error(e); }
     try {
       const s = await T.core.invoke('get_snapshot');
       if (s) apply(s);
@@ -408,12 +436,36 @@ function demo() {
       temps: [{ label: 'CPU', celsius: 58 + Math.random() * 8 }, { label: 'GPU', celsius: 47 + Math.random() * 5 }],
       uptime: t + 8 * 3600,
     });
+    if (t % 2 === 1) {
+      const s = S.snap;
+      const metric = (id, name, type, value) => ({ id, name, type, value });
+      window.SensorPanel.frame({ts: Date.now(), source: '模拟数据', data: {groups: [
+        {type: 'Cpu', name: 'CPU', items: [
+          metric('demo/cpu/temp', 'CPU Package', 'Temperature', s.temps[0].celsius),
+          metric('cpu/total', 'CPU 总使用率', 'Load', cpu),
+          ...s.cores.map((load, i) => metric('demo/thread/'+i, '逻辑处理器 '+(i+1), 'Load', load)),
+        ]},
+        {type: 'Gpu', name: 'GPU', items: [
+          metric('demo/gpu/temp', 'GPU Core', 'Temperature', s.temps[1].celsius),
+          metric('demo/gpu/load', 'GPU 负载', 'Load', cpu / 2),
+        ]},
+        {type: 'Memory', name: '物理内存', items: [
+          metric('demo/memory', '使用率', 'Load', s.mem_used / s.mem_total * 100),
+        ]},
+        {type: 'Network', name: '网络', items: [
+          metric('demo/rx', '下载', 'Throughput', s.rx),
+          metric('demo/tx', '上传', 'Throughput', s.tx),
+        ]},
+      ]}});
+    }
   }, 1000);
 }
 
 $('tabCpu').onclick = () => { S.mode = 'cpu'; $('tabCpu').classList.add('on'); $('tabMem').classList.remove('on'); renderProcs(true); };
 $('tabMem').onclick = () => { S.mode = 'mem'; $('tabMem').classList.add('on'); $('tabCpu').classList.remove('on'); renderProcs(true); };
 $('navMon').onclick = () => switchView('mon');
+$('navSensors').onclick = () => switchView('sensors');
+$('showProcesses').onclick = () => switchView('mon');
 $('navClean').onclick = () => {
   switchView('clean');
   if (!$('cleanFiles').querySelector('.cat')) { rescan(); loadStartup(); }
