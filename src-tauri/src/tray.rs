@@ -533,7 +533,8 @@ fn sampler_loop(app: AppHandle) {
     let mut ema = 0f32;
     let mut n = 0u64;
     loop {
-        let snap = sampler.tick();
+        let detailed = app.state::<AppState>().main_visible.load(Ordering::Relaxed);
+        let snap = sampler.sample(detailed);
         {
             let st = app.state::<AppState>();
             let cfg = st.config.lock().unwrap_or_else(|p| p.into_inner()).clone();

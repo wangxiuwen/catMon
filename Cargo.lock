@@ -284,6 +284,7 @@ dependencies = [
  "sysinfo",
  "tauri",
  "tauri-build",
+ "windows 0.62.2",
  "winreg 0.52.0",
 ]
 

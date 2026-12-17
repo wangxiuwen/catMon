@@ -1,5 +1,10 @@
 use serde::Serialize;
-use sysinfo::{Components, Disks, Networks, ProcessesToUpdate, System};
+#[cfg(not(windows))]
+use sysinfo::Networks;
+use sysinfo::{Components, Disks, ProcessRefreshKind, ProcessesToUpdate, System};
+
+#[cfg(windows)]
+mod traffic;
 
 #[derive(Clone, Serialize)]
 pub struct DiskInfo {
@@ -22,7 +27,7 @@ pub struct TempInfo {
     pub celsius: f32,
 }
 
-#[derive(Clone, Serialize)]
+#[derive(Clone, Default, Serialize)]
 pub struct Snapshot {
     pub cpu: f32,
     pub cores: Vec<f32>,
@@ -37,6 +42,8 @@ pub struct Snapshot {
     pub tx: f64,
     pub rx_total: u64,
     pub tx_total: u64,
+    #[cfg(windows)]
+    pub net_source: String,
     pub disks: Vec<DiskInfo>,
     pub procs_cpu: Vec<ProcInfo>,
     pub procs_mem: Vec<ProcInfo>,
@@ -47,59 +54,88 @@ pub struct Snapshot {
 
 pub struct Sampler {
     sys: System,
+    tasks: Option<System>,
+    #[cfg(windows)]
+    counters: traffic::Counters,
+    #[cfg(not(windows))]
     nets: Networks,
     disks: Disks,
     comps: Components,
+    #[cfg(windows)]
     clocks: Option<crate::clocks::CoreClocks>,
     tick: u64,
+    #[cfg(not(windows))]
     last: std::time::Instant,
 }
 
 impl Sampler {
     pub fn new() -> Self {
-        let mut sys = System::new_all();
-        sys.refresh_processes(ProcessesToUpdate::All, true);
+        let mut sys = System::new();
+        sys.refresh_cpu_usage();
+        #[cfg(windows)]
         let clocks = crate::clocks::CoreClocks::new(sys.cpus().len());
         Self {
             sys,
+            tasks: None,
+            #[cfg(windows)]
+            counters: traffic::Counters::new(),
+            #[cfg(not(windows))]
             nets: Networks::new_with_refreshed_list(),
-            disks: Disks::new_with_refreshed_list(),
-            comps: Components::new_with_refreshed_list(),
+            disks: Disks::new(),
+            comps: Components::new(),
+            #[cfg(windows)]
             clocks,
             tick: 0,
+            #[cfg(not(windows))]
             last: std::time::Instant::now(),
         }
     }
 
-    pub fn tick(&mut self) -> Snapshot {
+    pub fn sample(&mut self, detailed: bool) -> Snapshot {
         self.tick += 1;
-        let dt = self.last.elapsed().as_secs_f64().max(0.05);
-        self.last = std::time::Instant::now();
 
         self.sys.refresh_cpu_usage();
         self.sys.refresh_memory();
-        self.nets.refresh(true);
-        // 进程 CPU 占用需要两次间隔刷新才有意义，每 3 秒刷一次即可
-        if self.tick.is_multiple_of(3) {
-            self.sys.refresh_processes(ProcessesToUpdate::All, true);
+        #[cfg(windows)]
+        let (rx, tx, rx_total, tx_total) = self.counters.read();
+        // 只在面板可见时保留进程表，避免托盘和胶囊模式遍历所有进程。
+        let entering = detailed && self.tasks.is_none();
+        if !detailed {
+            self.tasks = None;
+        } else if entering || self.tick.is_multiple_of(3) {
+            self.tasks
+                .get_or_insert_with(System::new)
+                .refresh_processes_specifics(
+                    ProcessesToUpdate::All,
+                    true,
+                    ProcessRefreshKind::nothing().with_cpu().with_memory(),
+                );
         }
-        if self.tick.is_multiple_of(5) {
+        if detailed && (entering || self.tick.is_multiple_of(5)) {
             self.disks.refresh(true);
             self.comps.refresh(true);
         }
 
-        let mut rx = 0f64;
-        let mut tx = 0f64;
-        let mut rx_total = 0u64;
-        let mut tx_total = 0u64;
-        for (_name, data) in &self.nets {
-            rx += data.received() as f64 / dt;
-            tx += data.transmitted() as f64 / dt;
-            rx_total += data.total_received();
-            tx_total += data.total_transmitted();
-        }
+        #[cfg(not(windows))]
+        let (rx, tx, rx_total, tx_total) = {
+            let dt = self.last.elapsed().as_secs_f64().max(0.05);
+            self.last = std::time::Instant::now();
+            self.nets.refresh(true);
+            let mut rx = 0f64;
+            let mut tx = 0f64;
+            let mut rx_total = 0u64;
+            let mut tx_total = 0u64;
+            for (_name, data) in &self.nets {
+                rx += data.received() as f64 / dt;
+                tx += data.transmitted() as f64 / dt;
+                rx_total += data.total_received();
+                tx_total += data.total_transmitted();
+            }
+            (rx, tx, rx_total, tx_total)
+        };
 
         // PDH 启动失败（服务未就绪等）则每分钟重试创建
+        #[cfg(windows)]
         if self.clocks.is_none() && self.tick.is_multiple_of(60) {
             let ncpu = self.sys.cpus().len();
             self.clocks = crate::clocks::CoreClocks::new(ncpu);
@@ -117,25 +153,31 @@ impl Sampler {
             .filter(|d| d.total > 512 * 1024 * 1024)
             .collect();
 
+        // sysinfo 以一个逻辑核为 100%。进程表和总览均以整机为 100%。
+        let logical_cpus = self.sys.cpus().len().max(1) as f32;
         let mut procs: Vec<ProcInfo> = self
-            .sys
-            .processes()
-            .values()
+            .tasks
+            .iter()
+            .flat_map(|sys| sys.processes().values())
+            .filter(|p| p.pid().as_u32() != 0)
             .map(|p| ProcInfo {
                 pid: p.pid().as_u32(),
                 name: p.name().to_string_lossy().to_string(),
-                cpu: p.cpu_usage(),
+                cpu: (p.cpu_usage() / logical_cpus).clamp(0.0, 100.0),
                 mem: p.memory(),
             })
             .collect();
-        procs.sort_by(|a, b| b.cpu.partial_cmp(&a.cpu).unwrap_or(std::cmp::Ordering::Equal));
+        procs.sort_by(|a, b| {
+            b.cpu
+                .partial_cmp(&a.cpu)
+                .unwrap_or(std::cmp::Ordering::Equal)
+        });
         let procs_cpu: Vec<ProcInfo> = procs.iter().take(10).cloned().collect();
         procs.sort_by_key(|p| std::cmp::Reverse(p.mem));
         let procs_mem: Vec<ProcInfo> = procs.iter().take(10).cloned().collect();
 
-        let temps: Vec<TempInfo> = self
-            .comps
-            .list()
+        let components = if detailed { self.comps.list() } else { &[] };
+        let temps: Vec<TempInfo> = components
             .iter()
             .filter_map(|c| {
                 let t = c.temperature()?;
@@ -144,12 +186,14 @@ impl Sampler {
                     celsius: t,
                 })
             })
-            .take(8)
             .collect();
 
         Snapshot {
             cpu: self.sys.global_cpu_usage(),
             cores: self.sys.cpus().iter().map(|c| c.cpu_usage()).collect(),
+            #[cfg(not(windows))]
+            core_mhz: crate::clocks::core_mhz(self.sys.cpus().len()),
+            #[cfg(windows)]
             core_mhz: match self.clocks.as_mut() {
                 Some(c) => c.read(self.sys.cpus().len()),
                 None => crate::clocks::core_mhz(self.sys.cpus().len()),
@@ -162,6 +206,8 @@ impl Sampler {
             tx,
             rx_total,
             tx_total,
+            #[cfg(windows)]
+            net_source: self.counters.source.clone(),
             disks,
             procs_cpu,
             procs_mem,
@@ -176,7 +222,7 @@ pub fn selftest() {
     let mut s = Sampler::new();
     for _ in 0..3 {
         std::thread::sleep(std::time::Duration::from_millis(1100));
-        let snap = s.tick();
+        let snap = s.sample(true);
         println!("{}", serde_json::to_string_pretty(&snap).unwrap());
     }
 }
