@@ -16,4 +16,13 @@ image = { version = "0.25", default-features = false, features = ["png"] }
 
 [target.'cfg(windows)'.dependencies]
 winreg = "0.52"
-windows = { version = "0.62.2", features = ["Win32_NetworkManagement_IpHelper", "Win32_NetworkManagement_Ndis"] }
+windows = { version = "0.62.2", features = [
+    "Win32_NetworkManagement_IpHelper", "Win32_NetworkManagement_Ndis",
+    "Win32_System_Com", "Win32_System_Ole", "Win32_System_Variant", "Win32_System_Wmi",
+] }
+windows-sys = { version = "0.61.2", features = [
+    "Wdk_Graphics_Direct3D", "Win32_Foundation", "Win32_Graphics_Gdi",
+    "Win32_Storage_FileSystem", "Win32_System_LibraryLoader", "Win32_System_IO",
+    "Win32_System_Ioctl", "Win32_UI_Controls", "Win32_UI_HiDpi",
+    "Win32_UI_Input_KeyboardAndMouse", "Win32_UI_WindowsAndMessaging",
+] }

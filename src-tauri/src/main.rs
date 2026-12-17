@@ -4,6 +4,9 @@ mod clean;
 mod clocks;
 mod config;
 mod metrics;
+#[cfg(windows)]
+mod native_ball;
+mod sensors;
 mod system_info;
 mod tray;
 
@@ -26,11 +29,13 @@ pub struct AppState {
     /// 主面板 / 悬浮球窗口是否可见（采样线程据此决定是否推事件；
     /// 不用 is_visible()——后台线程查窗口可见性不可靠，正是“监控没数据”的根因）
     pub main_visible: AtomicBool,
+    /// 面板按需创建，避免连续点击时并发创建同名窗口
+    pub opening: AtomicBool,
     pub ball_visible: AtomicBool,
     pub data_dir: PathBuf,
     /// 托盘墨色（随系统任务栏深浅，定期重检）
     pub ink: Mutex<Rgba>,
-    /// 系统静态配置（启动时后台采集一次）
+    /// 系统静态配置（首次打开面板时在后台采集）
     pub sysinfo: Mutex<Option<system_info::SystemInfo>>,
 }
 
@@ -268,11 +273,16 @@ fn main() {
     ensure_single_instance();
     tauri::Builder::default()
         .setup(|app| {
+            app.manage(sensors::Feed::default());
             tray::setup(app)?;
+            sensors::start(app.handle().clone());
             Ok(())
         })
         .invoke_handler(tauri::generate_handler![
             get_snapshot,
+            sensors::get_graphs,
+            sensors::get_sensor_feed,
+            sensors::reset_sensor_history,
             get_config,
             list_characters,
             get_system_info,
@@ -290,10 +300,10 @@ fn main() {
         .expect("catmon: 初始化失败")
         .run(|app, event| {
             match event {
-                // 点 X 只是隐藏到托盘
+                // 关面板时销毁 WebView。Windows 胶囊和托盘不依赖隐藏的浏览器。
                 tauri::RunEvent::WindowEvent {
                     label,
-                    event: tauri::WindowEvent::CloseRequested { api, .. },
+                    event: tauri::WindowEvent::CloseRequested { .. },
                     ..
                 } => {
                     if label == "main" {
@@ -301,13 +311,10 @@ fn main() {
                         app.state::<AppState>()
                             .main_visible
                             .store(false, Ordering::Relaxed);
-                        if let Some(w) = app.get_webview_window("main") {
-                            let _ = w.hide();
-                        }
-                        api.prevent_close();
                     }
                 }
-                // 退出/系统关机时也保存窗口与悬浮球位置
+                // 关掉最后一个 WebView 后继续驻留托盘，显式退出仍使用 app.exit(0)。
+                tauri::RunEvent::ExitRequested { code: None, api, .. } => api.prevent_exit(),
                 tauri::RunEvent::ExitRequested { .. } => {
                     tray::save_window_rect(app);
                     if app.state::<AppState>().ball_visible.load(Ordering::Relaxed) {

@@ -1,6 +1,6 @@
 use std::path::Path;
 use std::sync::atomic::Ordering;
-use std::time::{Duration, Instant};
+use std::time::Duration;
 
 use neko_sprite::draw::{rgba, Rgba};
 use neko_sprite::sprites::{self, digits, Character, Kind};
@@ -69,7 +69,9 @@ fn tray_ink() -> Rgba {
 pub fn discover_characters(extra_dir: Option<&Path>, ink: Rgba) -> Vec<Character> {
     let mut chars = sprites::builtin(ink);
     let Some(dir) = extra_dir else { return chars };
-    let Ok(rd) = std::fs::read_dir(dir) else { return chars };
+    let Ok(rd) = std::fs::read_dir(dir) else {
+        return chars;
+    };
     let mut dirs: Vec<_> = rd.flatten().filter(|e| e.path().is_dir()).collect();
     dirs.sort_by_key(|e| e.file_name());
     for entry in dirs {
@@ -90,7 +92,9 @@ pub fn discover_characters(extra_dir: Option<&Path>, ink: Rgba) -> Vec<Character
                 {
                     continue;
                 }
-                let img = image::ImageReader::open(&f).ok().and_then(|r| r.decode().ok());
+                let img = image::ImageReader::open(&f)
+                    .ok()
+                    .and_then(|r| r.decode().ok());
                 if let Some(img) = img {
                     let img = img
                         .resize_exact(ICON, ICON, image::imageops::FilterType::Nearest)
@@ -162,6 +166,7 @@ pub fn setup(app: &mut App) -> tauri::Result<()> {
         latest: std::sync::Mutex::new(None),
         speed: std::sync::atomic::AtomicU32::new(0),
         main_visible: std::sync::atomic::AtomicBool::new(false),
+        opening: std::sync::atomic::AtomicBool::new(false),
         ball_visible: std::sync::atomic::AtomicBool::new(false),
         data_dir,
         ink: std::sync::Mutex::new(ink),
@@ -189,14 +194,54 @@ pub fn setup(app: &mut App) -> tauri::Result<()> {
         }
     }
     let sep1 = PredefinedMenuItem::separator(&handle)?;
-    let m_cpu = CheckMenuItem::with_id(&handle, "metric:cpu", "速度跟随：CPU", true, metric == "cpu", None::<&str>)?;
-    let m_mem = CheckMenuItem::with_id(&handle, "metric:mem", "速度跟随：内存", true, metric == "mem", None::<&str>)?;
-    let m_net = CheckMenuItem::with_id(&handle, "metric:net", "速度跟随：网络", true, metric == "net", None::<&str>)?;
+    let m_cpu = CheckMenuItem::with_id(
+        &handle,
+        "metric:cpu",
+        "速度跟随：CPU",
+        true,
+        metric == "cpu",
+        None::<&str>,
+    )?;
+    let m_mem = CheckMenuItem::with_id(
+        &handle,
+        "metric:mem",
+        "速度跟随：内存",
+        true,
+        metric == "mem",
+        None::<&str>,
+    )?;
+    let m_net = CheckMenuItem::with_id(
+        &handle,
+        "metric:net",
+        "速度跟随：网络",
+        true,
+        metric == "net",
+        None::<&str>,
+    )?;
     let sep2 = PredefinedMenuItem::separator(&handle)?;
     let pause = CheckMenuItem::with_id(&handle, "pause", "暂停动画", true, paused, None::<&str>)?;
-    let floatball_item = CheckMenuItem::with_id(&handle, "floatball", "显示悬浮球", true, float_ball, None::<&str>)?;
+    let widget_title = if cfg!(windows) {
+        "显示悬浮胶囊"
+    } else {
+        "显示悬浮球"
+    };
+    let floatball_item = CheckMenuItem::with_id(
+        &handle,
+        "floatball",
+        widget_title,
+        true,
+        float_ball,
+        None::<&str>,
+    )?;
     #[cfg(windows)]
-    let autostart_item = CheckMenuItem::with_id(&handle, "autostart", "开机自启", true, autostart, None::<&str>)?;
+    let autostart_item = CheckMenuItem::with_id(
+        &handle,
+        "autostart",
+        "开机自启",
+        true,
+        autostart,
+        None::<&str>,
+    )?;
     let sep3 = PredefinedMenuItem::separator(&handle)?;
     let quit = MenuItem::with_id(&handle, "quit", "退出", true, None::<&str>)?;
 
@@ -219,7 +264,11 @@ pub fn setup(app: &mut App) -> tauri::Result<()> {
 
     app.manage(MenuHandles {
         chars: char_items,
-        metrics: vec![("cpu".into(), m_cpu), ("mem".into(), m_mem), ("net".into(), m_net)],
+        metrics: vec![
+            ("cpu".into(), m_cpu),
+            ("mem".into(), m_mem),
+            ("net".into(), m_net),
+        ],
         pause,
         floatball: floatball_item,
         #[cfg(windows)]
@@ -249,84 +298,41 @@ pub fn setup(app: &mut App) -> tauri::Result<()> {
 
     eprintln!("[catmon] tray ready, character={active_id}, metric={metric}");
 
-    // 悬浮球按配置默认关闭，开启过则随启动恢复（位置还原到现有显示器内才生效）
+    #[cfg(windows)]
+    crate::native_ball::start(handle.clone(), ball_rect)?;
+    #[cfg(not(windows))]
+    {
+        let ball = build_webview(&handle, "ball")?;
+        restore_rect(&ball, ball_rect, false);
+    }
     if float_ball {
-        if let Some(w) = app.get_webview_window("ball") {
-            if let Some(r) = cfg.ball {
-                let on_screen = w.available_monitors().map(|ms| {
-                    ms.iter().any(|m| {
-                        let (mx, my) = (m.position().x, m.position().y);
-                        let (mw, mh) = (m.size().width as i32, m.size().height as i32);
-                        r.x + r.w as i32 > mx && r.y + r.h as i32 > my && r.x < mx + mw && r.y < my + mh
-                    })
-                }).unwrap_or(false);
-                if on_screen {
-                    let _ = w.set_position(tauri::Position::Physical(tauri::PhysicalPosition::new(
-                        r.x, r.y,
-                    )));
-                }
-            }
-            let _ = w.show();
-        }
-        app.state::<AppState>()
-            .ball_visible
-            .store(true, Ordering::Relaxed);
-        push_latest(&handle);
+        set_float_ball(&handle, true);
     }
-
-    // 恢复上次的窗口尺寸与位置（不在任何现有显示器上则保持居中）
-    if let (Some(w), Some(r)) = (app.get_webview_window("main"), win_rect) {
-        let _ = w.set_size(tauri::Size::Physical(tauri::PhysicalSize::new(r.w, r.h)));
-        let on_screen = w.available_monitors().map(|ms| {
-            ms.iter().any(|m| {
-                let (mx, my) = (m.position().x, m.position().y);
-                let (mw, mh) = (m.size().width as i32, m.size().height as i32);
-                r.x + r.w as i32 > mx && r.y + r.h as i32 > my && r.x < mx + mw && r.y < my + mh
-            })
-        }).unwrap_or(false);
-        if on_screen {
-            let _ = w.set_position(tauri::Position::Physical(tauri::PhysicalPosition::new(
-                r.x, r.y,
-            )));
-        }
-    }
-
-    // 首次启动自动展示一次面板，让用户知道猫在托盘里
     if first_run {
-        if let Some(w) = app.get_webview_window("main") {
-            let _ = w.show();
-            let _ = w.set_focus();
-            app.state::<AppState>()
-                .main_visible
-                .store(true, Ordering::Relaxed);
-            push_latest(&handle);
-        }
-        {
-            let st = app.state::<AppState>();
-            let mut c = st.config.lock().unwrap_or_else(|p| p.into_inner());
-            c.first_run = false;
-            config::save(&st.data_dir, &c);
-        }
+        toggle_window(&handle);
+        let st = handle.state::<AppState>();
+        config::save(
+            &st.data_dir,
+            &st.config.lock().unwrap_or_else(|p| p.into_inner()),
+        );
     }
 
     let h = handle.clone();
     std::thread::spawn(move || sampler_loop(h));
     let h = handle.clone();
     std::thread::spawn(move || animator_loop(h));
-    // 系统配置采集较慢（Windows 要查 CIM），后台跑，完成后推给面板
-    {
-        let h = handle.clone();
-        std::thread::spawn(move || {
-            let info = crate::system_info::collect();
-            {
-                let st = h.state::<AppState>();
-                *st.sysinfo.lock().unwrap_or_else(|p| p.into_inner()) = Some(info.clone());
-            }
-            let _ = h.emit("sysinfo", &info);
-            eprintln!("[catmon] system info collected ({} groups)", info.groups.len());
-        });
-    }
     Ok(())
+}
+
+fn update_system_info(h: AppHandle) {
+    std::thread::spawn(move || {
+        let info = crate::system_info::collect();
+        let st = h.state::<AppState>();
+        *st.sysinfo.lock().unwrap_or_else(|p| p.into_inner()) = Some(info.clone());
+        if st.main_visible.load(Ordering::Relaxed) {
+            let _ = h.emit_to("main", "sysinfo", &info);
+        }
+    });
 }
 
 fn handle_menu(app: &AppHandle, event: tauri::menu::MenuEvent) {
@@ -339,7 +345,10 @@ fn handle_menu(app: &AppHandle, event: tauri::menu::MenuEvent) {
             let mut cfg = st.config.lock().unwrap_or_else(|p| p.into_inner());
             cfg.paused = !cfg.paused;
             config::save(&st.data_dir, &cfg);
-            app.state::<MenuHandles>().pause.set_checked(cfg.paused).ok();
+            app.state::<MenuHandles>()
+                .pause
+                .set_checked(cfg.paused)
+                .ok();
             let _ = app.emit("config", &*cfg);
         }
         #[cfg(windows)]
@@ -351,7 +360,10 @@ fn handle_menu(app: &AppHandle, event: tauri::menu::MenuEvent) {
                 eprintln!("[catmon] 写入开机自启失败，已回滚");
             }
             config::save(&st.data_dir, &cfg);
-            app.state::<MenuHandles>().autostart.set_checked(cfg.autostart).ok();
+            app.state::<MenuHandles>()
+                .autostart
+                .set_checked(cfg.autostart)
+                .ok();
             let _ = app.emit("config", &*cfg);
         }
         "floatball" => {
@@ -398,8 +410,10 @@ fn handle_menu(app: &AppHandle, event: tauri::menu::MenuEvent) {
 
 /// 关闭/隐藏前记录主面板的位置与尺寸
 pub fn save_window_rect(app: &AppHandle) {
-    let Some(w) = app.get_webview_window("main") else { return };
-    let (Ok(pos), Ok(size)) = (w.outer_position(), w.outer_size()) else {
+    let Some(w) = app.get_webview_window("main") else {
+        return;
+    };
+    let (Ok(pos), Ok(size)) = (w.outer_position(), w.inner_size()) else {
         return;
     };
     let st = app.state::<AppState>();
@@ -415,7 +429,13 @@ pub fn save_window_rect(app: &AppHandle) {
 
 /// 立即把最新快照推给前端（打开面板/悬浮球时调用，免等下一个采样周期）
 pub fn push_latest(app: &AppHandle) {
-    if let Some(snap) = app.state::<AppState>().latest.lock().unwrap_or_else(|p| p.into_inner()).clone() {
+    if let Some(snap) = app
+        .state::<AppState>()
+        .latest
+        .lock()
+        .unwrap_or_else(|p| p.into_inner())
+        .clone()
+    {
         let _ = app.emit("metrics", snap);
     }
 }
@@ -428,33 +448,19 @@ pub fn set_float_ball(app: &AppHandle, on: bool) {
         cfg.float_ball = on;
         config::save(&st.data_dir, &cfg);
     }
-    if let Some(w) = app.get_webview_window("ball") {
-        if on {
-            // 恢复上次位置（不在任何现有显示器上则保持居中）
-            let r = st.config.lock().unwrap_or_else(|p| p.into_inner()).ball;
-            if let Some(r) = r {
-                let on_screen = w.available_monitors().map(|ms| {
-                    ms.iter().any(|m| {
-                        let (mx, my) = (m.position().x, m.position().y);
-                        let (mw, mh) = (m.size().width as i32, m.size().height as i32);
-                        r.x + r.w as i32 > mx && r.y + r.h as i32 > my && r.x < mx + mw && r.y < my + mh
-                    })
-                }).unwrap_or(false);
-                if on_screen {
-                    let _ = w.set_position(tauri::Position::Physical(tauri::PhysicalPosition::new(
-                        r.x, r.y,
-                    )));
-                }
-            }
-            let _ = w.show();
-        } else {
-            save_ball_rect(app);
-            let _ = w.hide();
-        }
+    if !on {
+        save_ball_rect(app);
     }
     st.ball_visible.store(on, Ordering::Relaxed);
-    if on {
-        push_latest(app);
+    #[cfg(windows)]
+    crate::native_ball::show(on);
+    #[cfg(not(windows))]
+    if let Some(w) = app.get_webview_window("ball") {
+        if on {
+            let _ = w.show();
+        } else {
+            let _ = w.hide();
+        }
     }
     app.state::<MenuHandles>().floatball.set_checked(on).ok();
     let cfg = st.config.lock().unwrap_or_else(|p| p.into_inner()).clone();
@@ -463,41 +469,103 @@ pub fn set_float_ball(app: &AppHandle, on: bool) {
 
 /// 记录悬浮球当前位置
 pub fn save_ball_rect(app: &AppHandle) {
-    let Some(w) = app.get_webview_window("ball") else { return };
-    let (Ok(pos), Ok(size)) = (w.outer_position(), w.outer_size()) else {
+    #[cfg(windows)]
+    let Some(rect) = crate::native_ball::position() else {
         return;
+    };
+    #[cfg(not(windows))]
+    let rect = {
+        let Some(w) = app.get_webview_window("ball") else {
+            return;
+        };
+        let (Ok(p), Ok(s)) = (w.outer_position(), w.outer_size()) else {
+            return;
+        };
+        config::WinRect {
+            x: p.x,
+            y: p.y,
+            w: s.width,
+            h: s.height,
+        }
     };
     let st = app.state::<AppState>();
     let mut cfg = st.config.lock().unwrap_or_else(|p| p.into_inner());
-    cfg.ball = Some(config::WinRect {
-        x: pos.x,
-        y: pos.y,
-        w: size.width,
-        h: size.height,
-    });
+    cfg.ball = Some(rect);
     config::save(&st.data_dir, &cfg);
 }
 
-pub fn toggle_window(app: &AppHandle) {
-    if let Some(w) = app.get_webview_window("main") {
-        let visible = w.is_visible().unwrap_or(false);
-        let focused = w.is_focused().unwrap_or(false);
-        if visible && focused {
-            save_window_rect(app);
-            let _ = w.hide();
-            app.state::<AppState>()
-                .main_visible
-                .store(false, Ordering::Relaxed);
-        } else {
-            let _ = w.show();
-            let _ = w.unminimize();
-            let _ = w.set_focus();
-            app.state::<AppState>()
-                .main_visible
-                .store(true, Ordering::Relaxed);
-            push_latest(app);
+fn build_webview(app: &AppHandle, label: &str) -> tauri::Result<tauri::WebviewWindow> {
+    let config = app
+        .config()
+        .app
+        .windows
+        .iter()
+        .find(|w| w.label == label)
+        .ok_or(tauri::Error::WindowNotFound)?;
+    tauri::WebviewWindowBuilder::from_config(app, config)?.build()
+}
+
+fn restore_rect(w: &tauri::WebviewWindow, rect: Option<config::WinRect>, resize: bool) {
+    let Some(r) = rect else { return };
+    let (x, y) = (i64::from(r.x), i64::from(r.y));
+    let visible = w.available_monitors().is_ok_and(|ms| {
+        ms.iter().any(|m| {
+            let (mx, my) = (i64::from(m.position().x), i64::from(m.position().y));
+            x + i64::from(r.w) > mx
+                && y + i64::from(r.h) > my
+                && x < mx + i64::from(m.size().width)
+                && y < my + i64::from(m.size().height)
+        })
+    });
+    if visible {
+        if resize {
+            let _ = w.set_size(tauri::PhysicalSize::new(r.w, r.h));
         }
+        let _ = w.set_position(tauri::PhysicalPosition::new(r.x, r.y));
     }
+}
+
+pub fn toggle_window(app: &AppHandle) {
+    let st = app.state::<AppState>();
+    if st.opening.swap(true, Ordering::AcqRel) {
+        return;
+    }
+    let h = app.clone();
+    // Keep WebView construction out of the Windows event callback.
+    std::thread::spawn(move || {
+        let st = h.state::<AppState>();
+        if let Some(w) = h.get_webview_window("main") {
+            if w.is_visible().unwrap_or(false) && !w.is_minimized().unwrap_or(false) {
+                let _ = w.close();
+            } else {
+                let _ = w.show();
+                let _ = w.unminimize();
+                let _ = w.set_focus();
+                st.main_visible.store(true, Ordering::Relaxed);
+                push_latest(&h);
+            }
+        } else {
+            let rect = st.config.lock().unwrap_or_else(|p| p.into_inner()).win;
+            match build_webview(&h, "main") {
+                Ok(w) => {
+                    restore_rect(&w, rect, true);
+                    st.main_visible.store(true, Ordering::Relaxed);
+                    let _ = w.show();
+                    let _ = w.set_focus();
+                    if st
+                        .sysinfo
+                        .lock()
+                        .unwrap_or_else(|p| p.into_inner())
+                        .is_none()
+                    {
+                        update_system_info(h.clone());
+                    }
+                }
+                Err(e) => eprintln!("CatMon: {e}"),
+            }
+        }
+        st.opening.store(false, Ordering::Release);
+    });
 }
 
 fn pct(a: u64, b: u64) -> f32 {
@@ -511,9 +579,9 @@ fn pct(a: u64, b: u64) -> f32 {
 fn fmt_rate(bps: f64) -> String {
     let b = bps.max(0.0);
     if b >= 1048576.0 {
-        format!("{:.1}MB/s", b / 1048576.0)
+        format!("{:.1}MiB/s", b / 1048576.0)
     } else if b >= 1024.0 {
-        format!("{:.1}KB/s", b / 1024.0)
+        format!("{:.1}KiB/s", b / 1024.0)
     } else {
         format!("{:.0}B/s", b)
     }
@@ -535,6 +603,7 @@ fn sampler_loop(app: AppHandle) {
     loop {
         let detailed = app.state::<AppState>().main_visible.load(Ordering::Relaxed);
         let snap = sampler.sample(detailed);
+        crate::sensors::add_graph(&app, &snap);
         {
             let st = app.state::<AppState>();
             let cfg = st.config.lock().unwrap_or_else(|p| p.into_inner()).clone();
@@ -548,13 +617,15 @@ fn sampler_loop(app: AppHandle) {
                 .store(ema.round().clamp(0.0, 100.0) as u32, Ordering::Relaxed);
             *st.latest.lock().unwrap_or_else(|p| p.into_inner()) = Some(snap.clone());
         }
-        // 面板/悬浮球至少一个可见才推事件；重新可见时 toggle 处会立即补发最新一帧
-        let ui_visible = {
-            let st = app.state::<AppState>();
-            st.main_visible.load(Ordering::Relaxed) || st.ball_visible.load(Ordering::Relaxed)
-        };
-        if ui_visible {
-            let _ = app.emit("metrics", snap.clone());
+        let state = app.state::<AppState>();
+        if state.main_visible.load(Ordering::Relaxed) {
+            let _ = app.emit_to("main", "metrics", &snap);
+        }
+        if state.ball_visible.load(Ordering::Relaxed) {
+            #[cfg(windows)]
+            crate::native_ball::refresh();
+            #[cfg(not(windows))]
+            let _ = app.emit_to("ball", "metrics", &snap);
         }
         n += 1;
 
@@ -565,7 +636,8 @@ fn sampler_loop(app: AppHandle) {
             let changed = *st.ink.lock().unwrap_or_else(|p| p.into_inner()) != new_ink;
             if changed {
                 let dir = st.data_dir.clone();
-                *st.chars.lock().unwrap_or_else(|p| p.into_inner()) = discover_characters(Some(&dir.join("sprites")), new_ink);
+                *st.chars.lock().unwrap_or_else(|p| p.into_inner()) =
+                    discover_characters(Some(&dir.join("sprites")), new_ink);
                 *st.ink.lock().unwrap_or_else(|p| p.into_inner()) = new_ink;
                 eprintln!("[catmon] 主题变化，托盘墨色已重建");
             }
@@ -573,16 +645,11 @@ fn sampler_loop(app: AppHandle) {
 
         // 每 30 分钟重采系统配置（驱动/磁盘变化能跟上），后台线程不卡交互
         if n.is_multiple_of(1800) {
-            let h = app.clone();
-            std::thread::spawn(move || {
-                let info = crate::system_info::collect();
-                {
-                    let st = h.state::<AppState>();
-                    *st.sysinfo.lock().unwrap_or_else(|p| p.into_inner()) = Some(info.clone());
-                }
-                let _ = h.emit("sysinfo", &info);
-                eprintln!("[catmon] system info refreshed ({} groups)", info.groups.len());
-            });
+            if state.main_visible.load(Ordering::Relaxed) {
+                update_system_info(app.clone());
+            } else {
+                *state.sysinfo.lock().unwrap_or_else(|p| p.into_inner()) = None;
+            }
         }
 
         if n.is_multiple_of(5) {
@@ -628,7 +695,11 @@ fn sampler_loop(app: AppHandle) {
                 .unwrap_or(false);
             (s, cfg.metric.clone())
         };
-        let ink = *app.state::<AppState>().ink.lock().unwrap_or_else(|p| p.into_inner());
+        let ink = *app
+            .state::<AppState>()
+            .ink
+            .lock()
+            .unwrap_or_else(|p| p.into_inner());
         if is_static {
             let val = match metric.as_str() {
                 "mem" => pct(snap.mem_used, snap.mem_total),
@@ -647,13 +718,14 @@ fn sampler_loop(app: AppHandle) {
     }
 }
 
-/// 动画线程：40ms 心跳，按 speed 把帧间隔从 900ms（闲）压到 ~50ms（满载）
+/// 根据当前速度直接等到下一动画帧，避免每秒 25 次轮询。
 fn animator_loop(app: AppHandle) {
-    let mut last_switch = Instant::now();
     let mut frame = 0usize;
     loop {
-        std::thread::sleep(Duration::from_millis(40));
-        // 心跳锁内只读元数据，不克隆帧数据（约 25 次/秒，克隆是纯浪费）
+        let speed = app.state::<AppState>().speed.load(Ordering::Relaxed) as f32;
+        let interval_ms = (900.0 * 0.055f32.powf(speed / 100.)).round().max(60.) as u64;
+        std::thread::sleep(Duration::from_millis(interval_ms));
+        // 只在切帧时复制需要的像素。
         let (paused, kind, frames_len, char_id) = {
             let st = app.state::<AppState>();
             let cfg = st.config.lock().unwrap_or_else(|p| p.into_inner());
@@ -666,18 +738,16 @@ fn animator_loop(app: AppHandle) {
         if paused || kind == Kind::Static || frames_len == 0 {
             continue;
         }
-        let speed = app.state::<AppState>().speed.load(Ordering::Relaxed) as f32;
-        let interval = 900.0 * 0.055f32.powf(speed / 100.0);
-        if last_switch.elapsed().as_secs_f64() * 1000.0 >= interval as f64 {
-            last_switch = Instant::now();
+        {
             frame = (frame + 1) % frames_len;
             // 真正切帧才克隆这 4KB；len 现取现模（主题重建可能换了帧数）
             let bytes = {
                 let st = app.state::<AppState>();
                 let chars = st.chars.lock().unwrap_or_else(|p| p.into_inner());
-                chars.iter().find(|c| c.id == char_id).and_then(|c| {
-                    c.frames.get(frame % c.frames.len()).cloned()
-                })
+                chars
+                    .iter()
+                    .find(|c| c.id == char_id)
+                    .and_then(|c| c.frames.get(frame % c.frames.len()).cloned())
             };
             let Some(bytes) = bytes else { continue };
             let img = Image::new_owned(bytes, ICON, ICON);

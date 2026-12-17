@@ -14,6 +14,7 @@
     "windows": [
       {
         "label": "main",
+        "create": false,
         "title": "CatMon · 系统监视器",
         "width": 880,
         "height": 680,
@@ -25,6 +26,8 @@
       },
       {
         "label": "ball",
+        "create": false,
+        "title": "CatMon · 悬浮球",
         "url": "ball.html",
         "width": 84,
         "height": 84,
